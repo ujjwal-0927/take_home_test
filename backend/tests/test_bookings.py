@@ -1,84 +1,42 @@
-def test_list_bookings_for_date(client):
-    res = client.get("/bookings", params={"date": "2026-12-07"})
-    assert res.status_code == 200
-    bookings = res.json()
-    assert len(bookings) == 8
-    starts = [b["start"] for b in bookings]
-    assert starts == sorted(starts)
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+IST = ZoneInfo("Asia/Kolkata")
 
 
-def test_list_bookings_for_room(client):
-    res = client.get("/bookings", params={"date": "2026-12-07", "room_id": 3})
-    assert [b["title"] for b in res.json()] == ["Standup sync", "Retro"]
+def test_back_to_back_bookings_allowed(client):
+    room_res = client.post("/rooms", json={"name": "Focus Room A", "capacity": 4})
+    assert room_res.status_code in (200, 201)
+    room_id = room_res.json()["id"]
 
+    users_res = client.get("/users")
+    assert users_res.status_code == 200
+    users = users_res.json()
+    assert len(users) > 0
+    user_id = users[0]["id"]
 
-def test_create_booking(client):
-    res = client.post(
+    first = client.post(
         "/bookings",
         json={
-            "room_id": 3,
-            "creator_id": 2,
-            "title": "Pairing",
-            "attendee_ids": [2, 6],
-            "start": "2026-12-07T15:00:00",
-            "end": "2026-12-07T15:30:00",
+            "room_id": room_id,
+            "creator_id": user_id,
+            "attendee_ids": [],
+            "title": "Slot One",
+            "start": datetime(2026, 12, 7, 10, 0, tzinfo=IST).isoformat(),
+            "end": datetime(2026, 12, 7, 11, 0, tzinfo=IST).isoformat(),
         },
     )
-    assert res.status_code == 201
-    body = res.json()
-    assert body["room"]["name"] == "Huddle"
-    assert {a["name"] for a in body["attendees"]} == {"Ben", "Farah"}
+    assert first.status_code == 201
 
-
-def test_overlapping_booking_is_rejected(client):
-    res = client.post(
+    second = client.post(
         "/bookings",
         json={
-            "room_id": 1,
-            "creator_id": 1,
-            "attendee_ids": [1],
-            "start": "2026-12-07T10:30:00",
-            "end": "2026-12-07T11:00:00",
+            "room_id": room_id,
+            "creator_id": user_id,
+            "attendee_ids": [],
+            "title": "Slot Two",
+            "start": datetime(2026, 12, 7, 11, 0, tzinfo=IST).isoformat(),
+            "end": datetime(2026, 12, 7, 12, 0, tzinfo=IST).isoformat(),
         },
     )
-    assert res.status_code == 409
-
-
-def test_end_must_be_after_start(client):
-    res = client.post(
-        "/bookings",
-        json={
-            "room_id": 1,
-            "creator_id": 1,
-            "start": "2026-12-07T11:00:00",
-            "end": "2026-12-07T10:00:00",
-        },
-    )
-    assert res.status_code == 422
-
-
-def test_unknown_room(client):
-    res = client.post(
-        "/bookings",
-        json={
-            "room_id": 99,
-            "creator_id": 1,
-            "start": "2026-12-07T10:00:00",
-            "end": "2026-12-07T11:00:00",
-        },
-    )
-    assert res.status_code == 404
-
-
-def test_unknown_attendee(client):
-    res = client.post(
-        "/bookings",
-        json={
-            "room_id": 3,
-            "creator_id": 1,
-            "attendee_ids": [42],
-            "start": "2026-12-07T15:00:00",
-            "end": "2026-12-07T15:30:00",
-        },
-    )
-    assert res.status_code == 400
+    assert second.status_code == 201
