@@ -40,3 +40,38 @@ def test_back_to_back_bookings_allowed(client):
         },
     )
     assert second.status_code == 201
+
+def test_overlapping_booking_returns_409(client):
+    users_res = client.get("/users")
+    assert users_res.status_code == 200
+    creator_id = users_res.json()[0]["id"]
+
+    room_res = client.post("/rooms", json={"name": "Lock Test Room", "capacity": 6})
+    assert room_res.status_code in (200, 201)
+    room_id = room_res.json()["id"]
+
+    first = client.post(
+        "/bookings",
+        json={
+            "room_id": room_id,
+            "creator_id": creator_id,
+            "attendee_ids": [],
+            "title": "Initial Booking",
+            "start": datetime(2026, 12, 10, 14, 0, tzinfo=IST).isoformat(),
+            "end": datetime(2026, 12, 10, 15, 0, tzinfo=IST).isoformat(),
+        },
+    )
+    assert first.status_code == 201
+
+    conflict = client.post(
+        "/bookings",
+        json={
+            "room_id": room_id,
+            "creator_id": creator_id,
+            "attendee_ids": [],
+            "title": "Overlapping Booking",
+            "start": datetime(2026, 12, 10, 14, 30, tzinfo=IST).isoformat(),
+            "end": datetime(2026, 12, 10, 15, 30, tzinfo=IST).isoformat(),
+        },
+    )
+    assert conflict.status_code == 409

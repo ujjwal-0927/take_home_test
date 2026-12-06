@@ -1,4 +1,5 @@
 from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -10,6 +11,13 @@ from ..scheduling import overlaps
 from ..schemas import BookingIn, BookingOut
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _normalize_for_db(dt: datetime) -> datetime:
+    if dt.tzinfo is not None:
+        return dt.astimezone(IST).replace(tzinfo=None)
+    return dt
 
 
 @router.get("", response_model=list[BookingOut])
@@ -33,9 +41,9 @@ def list_bookings(
 
 @router.post("", response_model=BookingOut, status_code=201)
 def create_booking(payload: BookingIn, db: Session = Depends(get_db)):
-    room = db.get(Room, payload.room_id)
-    if room is None:
-        raise HTTPException(status_code=404, detail="Room not found")
+    if payload.end <= payload.start:
+        raise HTTPException(status_code=422, detail="end must be after start")
+
     if db.get(User, payload.creator_id) is None:
         raise HTTPException(status_code=404, detail="Creator not found")
 
@@ -44,17 +52,30 @@ def create_booking(payload: BookingIn, db: Session = Depends(get_db)):
     if len(attendees) != len(attendee_ids):
         raise HTTPException(status_code=400, detail="Unknown attendee")
 
-    existing = db.scalars(select(Booking).where(Booking.room_id == room.id)).all()
+    start_dt = _normalize_for_db(payload.start)
+    end_dt = _normalize_for_db(payload.end)
+
+    locked_room = db.scalar(
+        select(Room).where(Room.id == payload.room_id).with_for_update()
+    )
+    if locked_room is None:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+    existing = db.scalars(
+        select(Booking).where(Booking.room_id == locked_room.id)
+    ).all()
     for other in existing:
-        if overlaps(other.start, other.end, payload.start, payload.end):
+        other_start = _normalize_for_db(other.start)
+        other_end = _normalize_for_db(other.end)
+        if overlaps(other_start, other_end, start_dt, end_dt):
             raise HTTPException(status_code=409, detail="Room is already booked for that time")
 
     booking = Booking(
-        room_id=room.id,
+        room_id=locked_room.id,
         creator_id=payload.creator_id,
         title=payload.title,
-        start=payload.start,
-        end=payload.end,
+        start=start_dt,
+        end=end_dt,
         attendees=list(attendees),
     )
     db.add(booking)
